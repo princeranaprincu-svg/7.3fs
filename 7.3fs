@@ -1,0 +1,214 @@
+// app.js
+const express = require("express");
+const http = require("http");
+const path = require("path");
+const { Server } = require("socket.io");
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+
+app.get("/", (req, res) => {
+  res.type("html").send(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Realtime Chat (Socket.io + React)</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    body{font-family:Arial,Helvetica,sans-serif;margin:0;padding:0;background:#f4f6f8}
+    .app{max-width:900px;margin:30px auto;background:#fff;border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,0.07);overflow:hidden;display:flex;min-height:500px}
+    .sidebar{width:260px;border-right:1px solid #eee;padding:18px;box-sizing:border-box}
+    .main{flex:1;padding:18px;box-sizing:border-box;display:flex;flex-direction:column}
+    .users{margin-top:12px}
+    .user{padding:6px 8px;border-radius:6px;margin-bottom:6px;background:#f7f9fb;font-size:14px}
+    .messages{flex:1;overflow:auto;padding:8px;margin-bottom:12px;border-radius:6px;background:#fafbfc;border:1px solid #eee}
+    .msg{margin:8px 0}
+    .msg .meta{font-size:12px;color:#666;margin-bottom:4px}
+    .msg .text{font-size:15px}
+    .system{font-size:13px;color:#777;margin:8px 0}
+    .composer{display:flex;gap:8px}
+    input[type="text"], textarea{padding:10px;border:1px solid #ddd;border-radius:6px;font-size:14px;box-sizing:border-box}
+    button{padding:10px 14px;border-radius:6px;border:0;background:#007bff;color:#fff;font-weight:600;cursor:pointer}
+    button[disabled]{opacity:0.6;cursor:not-allowed}
+    .top{display:flex;gap:8px;align-items:center}
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script>
+    const e = React.createElement;
+    const { useState, useEffect, useRef } = React;
+
+    function App() {
+      const [socket, setSocket] = useState(null);
+      const [connectedUsers, setConnectedUsers] = useState([]);
+      const [messages, setMessages] = useState([]);
+      const [name, setName] = useState("");
+      const [nameSubmitted, setNameSubmitted] = useState(false);
+      const [text, setText] = useState("");
+      const messagesRef = useRef(null);
+
+      useEffect(() => {
+        const s = io();
+        setSocket(s);
+        s.on("connect", () => {
+          addSystemMessage("Connected to chat server");
+        });
+        s.on("disconnect", () => {
+          addSystemMessage("Disconnected from server");
+        });
+        s.on("user-list", (list) => {
+          setConnectedUsers(list);
+        });
+        s.on("user-joined", (who) => {
+          addSystemMessage(who + " joined");
+        });
+        s.on("user-left", (who) => {
+          addSystemMessage(who + " left");
+        });
+        s.on("message", (msg) => {
+          setMessages(prev => [...prev, msg]);
+        });
+        return () => s.close();
+      }, []);
+
+      useEffect(() => {
+        if (messagesRef.current) {
+          messagesRef.current.scrollTop = messagesRef.current.scrollHeight;
+        }
+      }, [messages]);
+
+      function addSystemMessage(text) {
+        setMessages(prev => [...prev, { system: true, text, time: new Date().toISOString() }]);
+      }
+
+      function handleNameSubmit(evt) {
+        evt.preventDefault();
+        const trimmed = name.trim();
+        if (!trimmed || !socket) return;
+        socket.emit("join", trimmed, (ok) => {
+          if (ok) {
+            setNameSubmitted(true);
+            addSystemMessage("You joined as " + trimmed);
+          } else {
+            alert("Name rejected by server");
+          }
+        });
+      }
+
+      function sendMessage(evt) {
+        evt && evt.preventDefault();
+        const trimmed = text.trim();
+        if (!trimmed || !socket) return;
+        socket.emit("message", { text: trimmed }, (ack) => {
+          if (ack && ack.ok) {
+            setMessages(prev => [...prev, { fromMe: true, name: name, text: trimmed, time: new Date().toISOString() }]);
+            setText("");
+          } else {
+            alert("Message not delivered");
+          }
+        });
+      }
+
+      return e("div", { className: "app" },
+        e("div", { className: "sidebar" },
+          e("h3", null, "Users"),
+          e("div", { className: "users" },
+            connectedUsers.map(u => e("div", { key: u, className: "user" }, u))
+          ),
+          e("hr", null),
+          e("div", null,
+            !nameSubmitted ?
+              e("form", { onSubmit: handleNameSubmit },
+                e("div", { style: { marginBottom: 8 } },
+                  e("input", {
+                    type: "text",
+                    placeholder: "Enter your name",
+                    value: name,
+                    onChange: (ev) => setName(ev.target.value),
+                    style: { width: "100%" }
+                  })
+                ),
+                e("div", null,
+                  e("button", { type: "submit" }, "Join Chat")
+                )
+              )
+            :
+              e("div", null, e("div", { style: { marginBottom: 8 } }, e("strong", null, "You:"), " " + name))
+          )
+        ),
+        e("div", { className: "main" },
+          e("div", { className: "top" },
+            e("h2", null, "Realtime Chat")
+          ),
+          e("div", { ref: messagesRef, className: "messages" },
+            messages.map((m, idx) => {
+              if (m.system) {
+                return e("div", { key: idx, className: "system" }, m.text);
+              }
+              const meta = (m.fromMe ? "You" : m.name) + " • " + (new Date(m.time)).toLocaleTimeString();
+              return e("div", { className: "msg", key: idx },
+                e("div", { className: "meta" }, meta),
+                e("div", { className: "text" }, m.text)
+              );
+            })
+          ),
+          e("form", { className: "composer", onSubmit: sendMessage },
+            e("input", {
+              type: "text",
+              placeholder: nameSubmitted ? "Type a message..." : "Join chat to send messages",
+              value: text,
+              disabled: !nameSubmitted,
+              onChange: (ev) => setText(ev.target.value),
+              style: { flex: 1 }
+            }),
+            e("button", { type: "submit", disabled: !nameSubmitted || text.trim() === "" }, "Send")
+          )
+        )
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+  </script>
+</body>
+</html>`);
+});
+
+const users = new Map();
+
+io.on("connection", (socket) => {
+  socket.on("join", (name, cb) => {
+    if (!name || typeof name !== "string") return cb && cb(false);
+    users.set(socket.id, name);
+    const list = Array.from(users.values());
+    io.emit("user-list", list);
+    socket.broadcast.emit("user-joined", name);
+    cb && cb(true);
+  });
+
+  socket.on("message", (data, cb) => {
+    const name = users.get(socket.id) || "Anonymous";
+    const text = typeof data.text === "string" ? data.text.trim() : "";
+    if (!text) return cb && cb({ ok: false });
+    const msg = { name, text, time: new Date().toISOString() };
+    socket.broadcast.emit("message", msg);
+    cb && cb({ ok: true });
+  });
+
+  socket.on("disconnect", () => {
+    const name = users.get(socket.id);
+    if (name) {
+      users.delete(socket.id);
+      io.emit("user-list", Array.from(users.values()));
+      socket.broadcast.emit("user-left", name);
+    }
+  });
+});
+
+const PORT = process.env.PORT || 5000;
+server.listen(PORT, () => console.log("Server running on http://localhost:" + PORT));
